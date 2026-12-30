@@ -31,6 +31,10 @@ jobs:
             echo "::error::The version must look like 1.2.3 or 1.2.3-rc.1."
             exit 1
           fi
+          if [[ "$VERSION" != *-rc.* && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Only main publishes a final version. Publish $VERSION-rc.1 from this branch instead."
+            exit 1
+          fi
 
       - name: Refuse a Version That Exists
         env:
@@ -41,7 +45,7 @@ jobs:
           token=$(curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" | jq -r .token)
           status=$(curl -sS -o /dev/null -w '%{http_code}' \
             -H "Authorization: Bearer $token" \
-            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
             "https://ghcr.io/v2/$repository/manifests/$VERSION")
           case "$status" in
             404) echo "$VERSION doesn't exist yet." ;;
@@ -62,14 +66,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push Multi-Arch  # The Dockerfile cross-compiles, so this needs no emulation
+      # Pushed without a tag: the version is only given to an image that passed the check below, so a failed run
+      # can be repeated. The Dockerfile cross-compiles, so this needs no emulation.
+      - name: Build & Push Multi-Arch
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ env.IMAGE }}:${{ inputs.version }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Verify Published Image
         env:
@@ -80,6 +85,17 @@ jobs:
           platforms=$(jq -r '[.manifests[].platform | "\(.os)/\(.architecture)" | select(. != "unknown/unknown")] | sort | join(" ")' <<<"$index")
           if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
             echo "::error::Expected one linux/amd64 and one linux/arm64 image, found: $platforms"
+            exit 1
+          fi
+
+      - name: Tag Version
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
+          published=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$VERSION")
+          if [ "$published" != "$DIGEST" ]; then
+            echo "::error::$IMAGE:$VERSION is $published instead of $DIGEST."
             exit 1
           fi
 
