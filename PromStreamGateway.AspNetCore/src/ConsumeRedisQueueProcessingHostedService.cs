@@ -54,14 +54,14 @@ public class ConsumeRedisQueueProcessingHostedService : IHostedService
             {
                 using (var scope = _services.CreateScope())
                 {
-                    var scopedProcessingService = scope.ServiceProvider.GetRequiredService<IRedisQueueProcessingService>();
-
                     try
                     {
+                        var scopedProcessingService = scope.ServiceProvider.GetRequiredService<IRedisQueueProcessingService>();
                         await scopedProcessingService.DoWork(stoppingToken, workerIdx);
                     }
-                    catch (TaskCanceledException)
+                    catch (TaskCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
+                        // Only a real shutdown ends the worker: the redis client can also cancel a command, e.g. when its connection drops.
                         throw;
                     }
                     catch (Exception ex)

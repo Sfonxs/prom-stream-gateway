@@ -1,26 +1,31 @@
 name: Tests
 
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest  # Use Linux for better performance
-
-    services:
-      redis:
-        image: redis:latest
-        ports:
-          - 6379:6379  # Expose Redis for integration tests
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]  # amd64 and arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 9.0.x  # Use latest .NET version
+          global-json-file: global.json
 
       - name: Restore Dependencies
         run: dotnet restore
@@ -28,14 +33,18 @@ jobs:
       - name: Build Solution
         run: dotnet build --no-restore --configuration Release
 
-      - name: Run Tests
-        env:
-          Redis__ConnectionString: "localhost:6379"  # Inject Redis connection for tests
+      - name: Run Tests  # They start their own Redis containers
         run: dotnet test --no-build --configuration Release --logger "trx;LogFileName=TestResults/test-results.trx"
 
-      - name: Upload Test Results (Optional)
-        uses: actions/upload-artifact@v4  # ✅ Updated to v4
+      - name: Upload Test Results
+        uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: Test Results
+          name: Test Results ${{ matrix.runner }}
           path: "**/TestResults/*.trx"
+
+      - name: Build Docker Image
+        run: docker build --tag prom-stream-gateway:test .
+
+      - name: Smoke Test Docker Image
+        run: scripts/smoke-test.sh prom-stream-gateway:test

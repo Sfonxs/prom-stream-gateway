@@ -1,22 +1,15 @@
-﻿using System.Diagnostics;
-using System.Net;
-using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
 
-public class ProgramIntegrationTest : IClassFixture<CustomWebApplicationFactory>
+public class ProgramIntegrationTest : IClassFixture<GatewayFixture>
 {
-    private readonly HttpClient _client;
+    private readonly GatewayFactory _gateway;
     private readonly IDatabase _redis;
-    private readonly string _queueKey;
 
-    public ProgramIntegrationTest(CustomWebApplicationFactory factory)
+    public ProgramIntegrationTest(GatewayFixture fixture)
     {
-        _client = factory.CreateClient();
-        var redisOptions = factory.Services.GetRequiredService<IOptions<RedisOptions>>().Value;
-        _queueKey = redisOptions.MetricQueueKey;
-        _redis = factory.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(redisOptions.MetricQueueDatabase);
+        _gateway = fixture.Gateway;
+        _redis = _gateway.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(_gateway.RedisOptions.MetricQueueDatabase);
     }
 
     [Fact]
@@ -210,7 +203,7 @@ public class ProgramIntegrationTest : IClassFixture<CustomWebApplicationFactory>
     [Fact]
     public async Task Invalid_Json_Is_Safely_Ignored()
     {
-        await _redis.ListLeftPushAsync(_queueKey, "{invalid_json");
+        await _gateway.EnqueueRawAsync(_redis, "{invalid_json", 1);
 
         await WaitUntilQueueProcessedAsync();
 
@@ -340,7 +333,7 @@ public class ProgramIntegrationTest : IClassFixture<CustomWebApplicationFactory>
         {
             type = "gauge",
             name = "simple_counter_and_gauge",
-            value = 1,
+            value = 5,
             labels = new
             {
                 instance = "some-instance",
@@ -351,30 +344,15 @@ public class ProgramIntegrationTest : IClassFixture<CustomWebApplicationFactory>
         await WaitUntilQueueProcessedAsync();
 
         var metrics = await GetMetricsAsync();
-        Assert.Contains("# HELP simple_counter", metrics);
-        Assert.Contains("# TYPE simple_counter counter", metrics);
-        Assert.Contains("simple_counter{instance=\"some-instance\",job=\"some-job\",tenant=\"some-tenant-id\"} 11", metrics);
+        Assert.Contains("# HELP simple_counter_and_gauge", metrics);
+        Assert.Contains("# TYPE simple_counter_and_gauge counter", metrics);
+        Assert.DoesNotContain("# TYPE simple_counter_and_gauge gauge", metrics);
+        Assert.Contains("simple_counter_and_gauge{instance=\"some-instance\",job=\"some-job\",tenant=\"some-tenant-id\"} 1\n", metrics);
     }
 
-    private async Task EnqueueAsync(dynamic metric, int times)
-    {
-        for (int i = 0; i < times; i++)
-        {
-            await _redis.ListLeftPushAsync(_queueKey, JsonSerializer.Serialize(metric));
-        }
-    }
+    private Task EnqueueAsync(object metric, int times) => _gateway.EnqueueAsync(_redis, metric, times);
 
-    private async Task WaitUntilQueueProcessedAsync()
-    {
-        await Task.Delay(500); // Allow the workers to process the queue... (this should be improved...)
-    }
+    private Task WaitUntilQueueProcessedAsync() => _gateway.WaitUntilQueueProcessedAsync();
 
-    private async Task<string> GetMetricsAsync()
-    {
-        var response = await _client.GetAsync("/metrics");
-        var content = await response.Content.ReadAsStringAsync();
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return content;
-    }
+    private Task<string> GetMetricsAsync() => _gateway.GetMetricsAsync();
 }
