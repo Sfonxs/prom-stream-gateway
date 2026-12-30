@@ -33,6 +33,7 @@ Additionally, this gateway correctly implements gauge metrics as expected—repl
 
 - Docker & Docker Compose
 - Redis
+- For development: the .NET 10 SDK
 
 ### Running Locally
 
@@ -62,7 +63,7 @@ Additionally, this gateway correctly implements gauge metrics as expected—repl
 
 ### Running in Production
 
-This service runs in production on an EC2 instance using this [docker-compose.yml](./docker-compose.yml) configuration. The official latest image `ghcr.io/sfonxs/prom-stream-gateway:latest` is used.
+This service runs in production on an EC2 instance using this [docker-compose.yml](./docker-compose.yml) configuration. Use a released image, `ghcr.io/sfonxs/prom-stream-gateway:<version>` (amd64 and arm64), preferably pinned by its digest. `latest` points to the newest release.
 
 This setup includes a lightweight Redis instance running alongside the gateway. The Redis instance does not persist data to disk. Since metric data is non-essential but can have a high throughput, this provides an isolated setup separate from other Redis services.
 
@@ -163,11 +164,29 @@ In addition to processing application-specific metrics, Prometheus Stream Gatewa
 
 ## 🧪 Testing
 
-Run integration tests to ensure correct processing:
+Run integration tests to ensure correct processing (they start their own Redis containers, so Docker must be running):
 
 ```sh
- dotnet test
+dotnet test
 ```
+
+Build the image and check that it runs like in production:
+
+```sh
+docker build -t prom-stream-gateway:test .
+scripts/smoke-test.sh prom-stream-gateway:test
+```
+
+GitHub Actions runs both on amd64 and arm64, for every pull request and every push to `main`.
+
+## 🚢 Releasing
+
+Run the [Build and Publish Docker Image](./.github/workflows/docker-build.yml) workflow with a version:
+
+- `X.Y.Z` from `main` publishes that version and moves `latest`.
+- `X.Y.Z-rc.N` publishes a release candidate and leaves `latest` alone.
+
+A version can be published only once. The run's summary shows the digest to pin.
 
 ## 🙌 Contributing
 
